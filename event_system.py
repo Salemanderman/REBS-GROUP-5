@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import threading
 from abc import ABC, abstractmethod
+from collections import deque
 
 
 @dataclass
@@ -50,8 +51,7 @@ class EventBus:
     def __init__(self):
         self._subscribers: Dict[str, List[Callable]] = {}
         self._lock = threading.Lock()
-        self._event_history: List[Event] = []
-        self._max_history = 100
+        self._event_history: deque = deque(maxlen=100)
     
     def subscribe(self, event_type: str, handler: Callable[[Event], None]) -> None:
         """
@@ -94,10 +94,8 @@ class EventBus:
             event: The event to publish
         """
         with self._lock:
-            # Store in history
+            # Store in history (deque automatically removes oldest when full)
             self._event_history.append(event)
-            if len(self._event_history) > self._max_history:
-                self._event_history.pop(0)
             
             # Get subscribers for this event type
             handlers = self._subscribers.get(event.type, []).copy()
@@ -318,10 +316,22 @@ class ReactiveProperty:
         Args:
             new_value: The new value to set
         """
-        old_value = self._value
-        if old_value != new_value:
-            self._value = new_value
-            self._notify_change(old_value, new_value)
+        with self._lock:
+            old_value = self._value
+            if old_value != new_value:
+                self._value = new_value
+                # Get callbacks while still holding the lock
+                callbacks = self._subscribers.copy()
+            else:
+                callbacks = []
+        
+        # Notify outside the lock to prevent deadlocks
+        if callbacks:
+            for callback in callbacks:
+                try:
+                    callback(old_value, new_value)
+                except Exception as e:
+                    print(f"Error in reactive property subscriber: {e}")
     
     def subscribe(self, callback: Callable[[Any, Any], None]) -> None:
         """
@@ -351,13 +361,4 @@ class ReactiveProperty:
             except ValueError:
                 return False
     
-    def _notify_change(self, old_value: Any, new_value: Any) -> None:
-        """Notify all subscribers of the value change."""
-        with self._lock:
-            callbacks = self._subscribers.copy()
-        
-        for callback in callbacks:
-            try:
-                callback(old_value, new_value)
-            except Exception as e:
-                print(f"Error in reactive property subscriber: {e}")
+
