@@ -1,0 +1,12 @@
+A, B
+A, C
+A, D
+A, E
+A, F
+A, G
+A, H
+A, I
+A, J
+C, D
+H, I
+H, J
